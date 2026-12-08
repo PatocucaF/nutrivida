@@ -4,10 +4,6 @@
 
 1. Copia `.env.example` como `.env`:
 
-   ```bash
-   cp .env.example .env
-   ```
-
    En PowerShell:
 
    ```powershell
@@ -55,6 +51,6 @@
    aws s3 sync dist/ s3://NOMBRE-BUCKET --delete
    ```
 
-6. Abre la URL del sitio de S3.
+6. Abre el sitio desplegado: [NutriVida en AWS S3](http://nutrivida-frontend-2026.s3-website-us-east-1.amazonaws.com/)
 
 No subas `.env` ni secretos a Git. El alojamiento estático de S3 usa HTTP; para producción, configura HTTPS.
