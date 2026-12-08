@@ -1,0 +1,158 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: "URL base del backend para el build del frontend (ej. http://IP:8080/api/v1)"
+        required: false
+        type: string
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nutrivida-backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Build and test Spring Boot app
+        run: |
+          if [ -f "./mvnw" ]; then
+            bash ./mvnw -B clean package
+          else
+            mvn -B clean package
+          fi
+
+      - name: Prepare EC2 deployment artifact
+        shell: bash
+        run: |
+          mkdir -p ../artifact-backend
+          JAR_FILE=$(ls target/*.jar | grep -v '\.original$' | head -n 1)
+          test -n "$JAR_FILE"
+          cp "$JAR_FILE" ../artifact-backend/app.jar
+          (cd ../artifact-backend && sha256sum app.jar > app.jar.sha256)
+
+          cat <<'EOF' > ../artifact-backend/app.env.example
+          SERVER_PORT=8080
+          SPRING_PROFILES_ACTIVE=mysql
+          SPRING_JPA_SHOW_SQL=false
+          AWS_DB_HOST=<ENDPOINT-RDS>
+          AWS_DB_PORT=3306
+          AWS_DB_NAME=nutrivida
+          AWS_DB_USER=appuser
+          AWS_DB_PASSWORD=cambia_esta_clave
+          # REQUIRED cifra la conexion. VERIFY_IDENTITY exige ademas importar el certificado CA de RDS en Java.
+          AWS_DB_SSL_MODE=REQUIRED
+          JWT_SECRET=cambia_este_secreto_de_al_menos_32_caracteres
+          ADMIN_EMAIL=admin@nutrivida.cl
+          ADMIN_PASSWORD=cambia_esta_clave_admin
+          DEMO_DATA=false
+          CORS_ORIGINS=http://<NOMBRE-BUCKET>.s3-website-us-east-1.amazonaws.com
+          EOF
+
+          cat <<'EOF' > ../artifact-backend/nutrivida-backend.service
+          [Unit]
+          Description=NutriVida Spring Boot Backend
+          After=network.target
+
+          [Service]
+          User=ec2-user
+          WorkingDirectory=/opt/nutrivida-backend
+          EnvironmentFile=/opt/nutrivida-backend/app.env
+          ExecStart=/usr/bin/java -jar /opt/nutrivida-backend/app.jar
+          SuccessExitStatus=143
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+
+      - name: Upload backend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nutrivida-backend-${{ github.sha }}
+          path: artifact-backend/
+          if-no-files-found: error
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nutrivida-frontend/nutrivida-frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: nutrivida-frontend/nutrivida-frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Resolve VITE_API_URL and build frontend
+        shell: bash
+        env:
+          INPUT_API_URL: ${{ inputs.api_url }}
+          VARS_API_URL: ${{ vars.VITE_API_URL }}
+        run: |
+          RESOLVED_API_URL="${INPUT_API_URL:-$VARS_API_URL}"
+          if [ -z "$RESOLVED_API_URL" ]; then
+            RESOLVED_API_URL="/api/v1"
+          else
+            RESOLVED_API_URL="${RESOLVED_API_URL%/}"
+            case "$RESOLVED_API_URL" in
+              */api/v1) ;;
+              *) RESOLVED_API_URL="${RESOLVED_API_URL}/api/v1" ;;
+            esac
+          fi
+
+          VITE_API_URL="$RESOLVED_API_URL" npm run build
+
+          mkdir -p ../../artifact-frontend/deploy
+          cp -r dist ../../artifact-frontend/dist
+
+          cat <<EOF > ../../artifact-frontend/BUILD_INFO.txt
+          VITE_API_URL=$RESOLVED_API_URL
+          COMMIT_SHA=${{ github.sha }}
+          EOF
+
+          cat <<'EOF' > ../../artifact-frontend/deploy/bucket-policy.json
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "PublicReadGetObject",
+                "Effect": "Allow",
+                "Principal": "*",
+                "Action": "s3:GetObject",
+                "Resource": "arn:aws:s3:::NOMBRE-DEL-BUCKET/*"
+              }
+            ]
+          }
+          EOF
+
+      - name: Upload frontend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nutrivida-frontend-dist-${{ github.sha }}
+          path: artifact-frontend/
+          if-no-files-found: error
