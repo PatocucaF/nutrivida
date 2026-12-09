@@ -18,26 +18,9 @@
    ```
 
 4. Abre `http://localhost`.
+   - [Swagger UI](http://localhost:8080/swagger-ui.html)
+   - [Documentación OpenAPI](http://localhost:8080/v3/api-docs)
 5. Para detenerla, ejecuta `docker compose down`.
-
-## Publicar con Docker Hub
-
-1. Inicia sesión y reemplaza los valores de ejemplo:
-
-   ```bash
-   docker login
-   docker build -t USUARIO/nutrivida-back:1.0 ./nutrivida-backend
-   docker build --build-arg VITE_API_URL=http://IP_PUBLICA:8080/api/v1 -t USUARIO/nutrivida-front:1.0 ./nutrivida-frontend/nutrivida-frontend
-   docker push USUARIO/nutrivida-back:1.0
-   docker push USUARIO/nutrivida-front:1.0
-   ```
-
-2. Configura `.env` en el servidor con tus valores.
-3. Inicia los servicios:
-
-   ```bash
-   docker compose -f docker-compose.prod.yml up -d
-   ```
 
 ## Publicar en AWS
 
